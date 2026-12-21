@@ -16,7 +16,9 @@ static uint8_t  s_mono;
  * 写 5 个控制字节。
  * byte1：MUTE + PLL13..8；byte2：PLL7..0；
  * byte3：HLSI=1（高边注入，和 +225 kHz 的 PLL 公式配套）+ MS；
- * byte4/5：本阶段保持 0，搜索、去加重等高级功能留给 P5。
+ * byte4：XTAL=1（0x10）选择 32.768 kHz 晶振参考！写 0 会按 13 MHz
+ *        参考分频，PLL 会偏到别的频率，表现为只有噪声、收不到台。
+ * byte5：保持 0。
  */
 static HAL_StatusTypeDef TEA5767_WriteRegisters(uint16_t pll)
 {
@@ -26,7 +28,7 @@ static HAL_StatusTypeDef TEA5767_WriteRegisters(uint16_t pll)
                           (uint8_t)((pll >> 8) & 0x3FU));
     buffer[1] = (uint8_t)(pll & 0xFFU);
     buffer[2] = (uint8_t)(0x10U | (s_mono != 0U ? 0x08U : 0x00U));
-    buffer[3] = 0x00U;
+    buffer[3] = 0x10U;  /* XTAL=1: 32.768 kHz reference */
     buffer[4] = 0x00U;
 
     return HAL_I2C_Master_Transmit(&hi2c1, TEA5767_ADDR, buffer, 5U,
@@ -71,6 +73,7 @@ HAL_StatusTypeDef TEA5767_SetFrequency(float frequency_mhz)
         return HAL_ERROR;
     }
 
+    s_mute = 0U;  /* 调台时恢复出声，避免之前试过 mute 后一直无声 */
     if (TEA5767_WriteRegisters(pll) != HAL_OK)
     {
         return HAL_ERROR;

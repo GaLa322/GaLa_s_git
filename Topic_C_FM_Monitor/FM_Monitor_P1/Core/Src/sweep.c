@@ -1,7 +1,7 @@
 #include "sweep.h"
 #include "app_config.h"
 #include "config_store.h"
-#include "log_store.h"
+#include "p7.h"
 #include "tea5767.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -170,6 +170,7 @@ HAL_StatusTypeDef Scan_RunOnce(ScanReport *report)
         uint8_t stereos[APP_SCAN_SAMPLES];
         float frequency = (float)(APP_SCAN_START_10KHZ + i) / 10.0f;
 
+        P7_Heartbeat(APP_HB_SCAN);
         if (TEA5767_SetFrequency(frequency) != HAL_OK)
         {
             return HAL_ERROR;
@@ -200,11 +201,6 @@ HAL_StatusTypeDef Scan_RunOnce(ScanReport *report)
     report->timestamp = HAL_GetTick() / 1000U;
     report->points = APP_SCAN_POINT_COUNT;
     Scan_Analyze(s_adc, s_stereo, report);
-    for (i = 0U; i < report->peak_count; i++)
-    {
-        (void)LogStore_Append(LOG_TYPE_EVENT, &report->peaks[i],
-                              sizeof(ScanPeak));
-    }
     s_last = *report;
     return HAL_OK;
 }

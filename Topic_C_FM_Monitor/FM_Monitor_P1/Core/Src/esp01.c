@@ -1,5 +1,6 @@
 #include "esp01.h"
 #include "app_config.h"
+#include "p7.h"
 #include "usart.h"
 #include "tiny_snprintf.h"
 #include "FreeRTOS.h"
@@ -79,6 +80,7 @@ int ESP01_ReadLine(char *out, uint16_t size, uint32_t timeout_ms)
     {
         int c = ESP01_GetChar();
 
+        P7_Heartbeat(APP_HB_COMM);
         if (c >= 0)
         {
             if (c == '\n')
@@ -147,6 +149,7 @@ static HAL_StatusTypeDef ESP01_WaitPrompt(uint32_t timeout_ms)
     {
         int c = ESP01_GetChar();
 
+        P7_Heartbeat(APP_HB_COMM);
         if (c == '>')
         {
             return HAL_OK;

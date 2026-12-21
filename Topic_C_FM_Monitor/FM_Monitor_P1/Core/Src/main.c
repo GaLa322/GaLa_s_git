@@ -33,6 +33,7 @@
 #include "config_store.h"
 #include "esp01.h"
 #include "log_store.h"
+#include "p7.h"
 #include "w25q80.h"
 /* USER CODE END Includes */
 
@@ -117,6 +118,7 @@ int main(void)
   Cli_Init();
   (void)ESP01_Init();
   Comm_Init();
+  P7_Init();
 
   AppTasks_Start();
   /* USER CODE END 2 */

@@ -3,6 +3,7 @@
 #include "config_store.h"
 #include "esp01.h"
 #include "log_store.h"
+#include "p7.h"
 #include "sweep.h"
 #include "w25q80.h"
 #include "tiny_snprintf.h"
@@ -14,42 +15,20 @@
 
 #define snprintf Tiny_Snprintf
 
-static volatile uint8_t s_lock_busy;
 static volatile uint8_t s_connected;
-static volatile uint8_t s_pending;
-static ScanReport s_pending_report;
+static volatile uint8_t s_connect_request;
+static volatile uint8_t s_disconnect_request;
 static char s_last_error[64];
 static uint32_t s_last_auto_attempt;
 
-/* 轻量互斥：P4-P6 只有一个通信任务和一个 CLI 调用者，用忙标志避免引入 queue/heap。 */
-static uint8_t Comm_TakeLock(TickType_t timeout)
+void Comm_RequestConnect(void)
 {
-    TickType_t start = xTaskGetTickCount();
-
-    for (;;)
-    {
-        taskENTER_CRITICAL();
-        if (s_lock_busy == 0U)
-        {
-            s_lock_busy = 1U;
-            taskEXIT_CRITICAL();
-            return 1U;
-        }
-        taskEXIT_CRITICAL();
-
-        if ((xTaskGetTickCount() - start) >= timeout)
-        {
-            return 0U;
-        }
-        vTaskDelay(1U);
-    }
+    s_connect_request = 1U;
 }
 
-static void Comm_GiveLock(void)
+void Comm_RequestDisconnect(void)
 {
-    taskENTER_CRITICAL();
-    s_lock_busy = 0U;
-    taskEXIT_CRITICAL();
+    s_disconnect_request = 1U;
 }
 
 static HAL_StatusTypeDef Comm_SendLine(const char *line)
@@ -60,12 +39,7 @@ static HAL_StatusTypeDef Comm_SendLine(const char *line)
     {
         return HAL_ERROR;
     }
-    if (Comm_TakeLock(pdMS_TO_TICKS(2000U)) == 0U)
-    {
-        return HAL_TIMEOUT;
-    }
     result = ESP01_SendLine(line, 5000U);
-    Comm_GiveLock();
     if (result != HAL_OK)
     {
         s_connected = 0U;
@@ -82,14 +56,14 @@ static void Comm_SetError(const char *text)
 
 void Comm_Init(void)
 {
-    s_lock_busy = 0U;
     s_connected = 0U;
-    s_pending = 0U;
+    s_connect_request = 0U;
+    s_disconnect_request = 0U;
     s_last_auto_attempt = 0U;
     Comm_SetError("not connected");
 }
 
-HAL_StatusTypeDef Comm_Connect(void)
+static HAL_StatusTypeDef Comm_Connect(void)
 {
     AppConfig *config = Config_Get();
     HAL_StatusTypeDef result = HAL_ERROR;
@@ -98,12 +72,6 @@ HAL_StatusTypeDef Comm_Connect(void)
     {
         return HAL_OK;
     }
-    if (Comm_TakeLock(pdMS_TO_TICKS(3000U)) == 0U)
-    {
-        Comm_SetError("busy");
-        return HAL_TIMEOUT;
-    }
-
     if (s_connected == 0U)
     {
         if (config->ssid[0] == '\0')
@@ -134,17 +102,12 @@ HAL_StatusTypeDef Comm_Connect(void)
         result = HAL_OK;
     }
 
-    Comm_GiveLock();
     return result;
 }
 
-void Comm_Disconnect(void)
+static void Comm_Disconnect(void)
 {
-    if (Comm_TakeLock(pdMS_TO_TICKS(2000U)) != 0U)
-    {
-        (void)ESP01_CloseTcp(2000U);
-        Comm_GiveLock();
-    }
+    (void)ESP01_CloseTcp(2000U);
     s_connected = 0U;
     Comm_SetError("disconnected");
 }
@@ -157,23 +120,6 @@ uint8_t Comm_IsConnected(void)
 const char *Comm_LastError(void)
 {
     return s_last_error;
-}
-
-void Comm_NotifyScan(const ScanReport *report)
-{
-    if (report == NULL)
-    {
-        return;
-    }
-    taskENTER_CRITICAL();
-    s_pending_report = *report;
-    s_pending = 1U;
-    taskEXIT_CRITICAL();
-}
-
-HAL_StatusTypeDef Comm_SendText(const char *text)
-{
-    return Comm_SendLine(text);
 }
 
 static HAL_StatusTypeDef Comm_SendStatus(void)
@@ -301,18 +247,8 @@ static void Comm_HandleLine(char *line)
 
     if (strcmp(command, "scan") == 0)
     {
-        ScanReport report;
-
         (void)Comm_SendLine("{\"type\":\"ack\",\"cmd\":\"scan\"}");
-        if (Scan_RunOnce(&report) == HAL_OK)
-        {
-            (void)LogStore_Append(LOG_TYPE_SCAN, &report, sizeof(report));
-            (void)Comm_SendScan(&report);
-        }
-        else
-        {
-            Comm_SendError("scan hardware error");
-        }
+        P7_RequestScan();
     }
     else if (strcmp(command, "status") == 0)
     {
@@ -339,6 +275,22 @@ void Comm_Task(void *argument)
     {
         AppConfig *config = Config_Get();
 
+        P7_Heartbeat(APP_HB_COMM);
+
+        if (s_disconnect_request != 0U)
+        {
+            s_disconnect_request = 0U;
+            if (s_connected != 0U)
+            {
+                Comm_Disconnect();
+            }
+        }
+        if (s_connect_request != 0U)
+        {
+            s_connect_request = 0U;
+            (void)Comm_Connect();
+        }
+
         if ((s_connected == 0U) && (config->net_auto != 0U) &&
             ((HAL_GetTick() - s_last_auto_attempt) >= 15000U))
         {
@@ -346,33 +298,22 @@ void Comm_Task(void *argument)
             (void)Comm_Connect();
         }
 
-        if ((s_pending != 0U) && (s_connected != 0U))
+        if (s_connected != 0U)
         {
             ScanReport report;
 
-            taskENTER_CRITICAL();
-            report = s_pending_report;
-            s_pending = 0U;
-            taskEXIT_CRITICAL();
-
-            if (Comm_SendScan(&report) != HAL_OK)
+            while (P7_PopComm(&report) != 0U)
             {
-                taskENTER_CRITICAL();
-                s_pending_report = report;
-                s_pending = 1U;
-                taskEXIT_CRITICAL();
+                if (Comm_SendScan(&report) != HAL_OK)
+                {
+                    break;
+                }
             }
         }
 
         if (s_connected != 0U)
         {
-            int got = 0;
-
-            if (Comm_TakeLock(pdMS_TO_TICKS(200U)) != 0U)
-            {
-                got = ESP01_ReadLine(line, sizeof(line), 100U);
-                Comm_GiveLock();
-            }
+            int got = ESP01_ReadLine(line, sizeof(line), 100U);
             if (got != 0)
             {
                 Comm_HandleLine(line);

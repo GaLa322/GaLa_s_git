@@ -4,6 +4,7 @@
 #include "comm.h"
 #include "config_store.h"
 #include "log_store.h"
+#include "p7.h"
 #include "main.h"
 #include "i2c.h"
 #include "spi.h"
@@ -66,7 +67,7 @@ static void Cli_CommandI2cScan(void)
     uint8_t found = 0U;
     char line[48];
 
-    BspUart_Write("\r\nI2C1 scan (PB6/PB7, 400 kHz):");
+    BspUart_Write("\r\nI2C1 scan:");
     for (address = 0x08U; address <= 0x77U; address++)
     {
         if (HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t)(address << 1),
@@ -79,7 +80,7 @@ static void Cli_CommandI2cScan(void)
     }
     if (found == 0U)
     {
-        BspUart_Write("\r\n  no device (check 3.3 V, pull-ups, SDA/SCL)");
+        BspUart_Write("\r\n  no device (3.3V/pullups/SDA/SCL)");
     }
     else
     {
@@ -196,8 +197,7 @@ static void Cli_PrintI2cError(const char *name, uint8_t address)
     char buffer[128];
 
     (void)snprintf(buffer, sizeof(buffer),
-                   "\r\n%s not responding at 0x%02X (I2C err=0x%08lX)\r\n"
-                   "  check 3.3 V, GND, SDA/SCL and pull-ups",
+                   "\r\n%s @0x%02X err=0x%08lX",
                    name, (unsigned)address,
                    (unsigned long)HAL_I2C_GetError(&hi2c1));
     BspUart_Write(buffer);
@@ -225,12 +225,14 @@ static void Cli_CommandFm(const char *arg)
 {
     TEA5767_Status status;
     const char *value;
+    TickType_t started;
+    uint16_t target_pll;
     float frequency;
     uint8_t mute;
 
     if ((arg == NULL) || (*arg == '\0'))
     {
-        BspUart_Write("\r\nusage: fm <87.5..108.0> | fm status | fm mute on|off | fm mono on|off");
+        BspUart_Write("\r\nusage: fm <87.5-108>|status|mute on/off|mono on/off");
         return;
     }
 
@@ -312,7 +314,7 @@ static void Cli_CommandFm(const char *arg)
     }
     if ((frequency < 87.5f) || (frequency > 108.0f))
     {
-        BspUart_Write("\r\nfrequency out of range (87.5..108.0 MHz)");
+        BspUart_Write("\r\nout of range (87.5-108.0 MHz)");
         return;
     }
 
@@ -322,12 +324,23 @@ static void Cli_CommandFm(const char *arg)
         return;
     }
 
-    /* TEA5767 写完频率后要等调谐完成再读回；60 ms 在本模块上偏短，给 200 ms。 */
-    vTaskDelay(pdMS_TO_TICKS(200U));
-    if (TEA5767_GetStatus(&status) != HAL_OK)
+    /* 不同模块锁定时间不同：轮询到 READY 且 PLL 等于目标，最多等 1.2 s。
+     * 这样连续输入 fm xx.x 时不会读到上一频段的旧状态。 */
+    target_pll = TEA5767_FrequencyToPll(frequency);
+    started = xTaskGetTickCount();
+    for (;;)
     {
-        Cli_PrintI2cError("TEA5767", APP_I2C_TEA5767);
-        return;
+        vTaskDelay(pdMS_TO_TICKS(50U));
+        if (TEA5767_GetStatus(&status) != HAL_OK)
+        {
+            Cli_PrintI2cError("TEA5767", APP_I2C_TEA5767);
+            return;
+        }
+        if (((status.ready != 0U) && (status.pll == target_pll)) ||
+            ((xTaskGetTickCount() - started) >= pdMS_TO_TICKS(1200U)))
+        {
+            break;
+        }
     }
     Cli_PrintTeaStatus(&status);
 }
@@ -392,7 +405,7 @@ static void Cli_CommandRtc(const char *arg)
             return;
         }
         (void)snprintf(buffer, sizeof(buffer),
-                       "\r\nOSF=%u (1=oscillator stopped; set time or use 'rtc clearosf')",
+                       "\r\nOSF=%u (1=stopped; set time or clearosf)",
                        (unsigned)((status & 0x80U) != 0U));
         BspUart_Write(buffer);
         return;
@@ -483,7 +496,7 @@ static void Cli_CommandRtc(const char *arg)
         return;
     }
 
-    BspUart_Write("\r\nusage: rtc | rtc set YYYY-MM-DD HH:MM:SS | rtc osf | rtc clearosf | rtc temp");
+    BspUart_Write("\r\nusage: rtc [set YYYY-MM-DD HH:MM:SS|osf|clearosf|temp]");
 }
 
 static char *Cli_NextToken(char **cursor)
@@ -524,7 +537,7 @@ static uint16_t Cli_ParseFreq10(const char *text)
     return (uint16_t)((frequency * 10.0f) + 0.5f);
 }
 
-static void Cli_PrintScan(const ScanReport *report)
+void Cli_PrintScanReport(const ScanReport *report)
 {
     char line[160];
     uint8_t i;
@@ -555,40 +568,19 @@ static void Cli_PrintScan(const ScanReport *report)
 
 static void Cli_CommandScan(const char *arg)
 {
-    ScanReport report;
-    HAL_StatusTypeDef result;
-
     if ((arg != NULL) && (strcmp(arg, "last") == 0))
     {
-        Cli_PrintScan(Scan_GetLast());
+        ScanReport copy;
+
+        taskENTER_CRITICAL();
+        copy = *Scan_GetLast();
+        taskEXIT_CRITICAL();
+        Cli_PrintScanReport(&copy);
         return;
     }
 
-    BspUart_Write("\r\nscanning 206 points, about 27 s...");
-    result = Scan_RunOnce(&report);
-    if (result != HAL_OK)
-    {
-        Cli_PrintI2cError("TEA5767", APP_I2C_TEA5767);
-        return;
-    }
-
-    Cli_PrintScan(&report);
-    if (W25Q80_IsPresent() != 0U)
-    {
-        if (LogStore_Append(LOG_TYPE_SCAN, &report, sizeof(report)) == HAL_OK)
-        {
-            BspUart_Write("\r\nscan saved to W25Q80");
-        }
-        else
-        {
-            BspUart_Write("\r\nscan log write FAILED");
-        }
-    }
-    else
-    {
-        BspUart_Write("\r\nW25Q80 absent; log skipped");
-    }
-    Comm_NotifyScan(&report);
+    P7_RequestScan();
+    BspUart_Write("\r\nscan queued (~27 s), results print when done");
 }
 
 static void Cli_CommandFlash(const char *arg)
@@ -599,13 +591,13 @@ static void Cli_CommandFlash(const char *arg)
     {
         if (W25Q80_ReadJedec(id) != HAL_OK)
         {
-            BspUart_Write("\r\nW25Q80 JEDEC read failed (bus/CS?)");
+            BspUart_Write("\r\nW25Q80 JEDEC read failed");
             return;
         }
         {
             char line[80];
             (void)snprintf(line, sizeof(line),
-                           "\r\nW25Q80 JEDEC: %02X %02X %02X (expect EF 40 14)",
+                           "\r\nW25Q80 JEDEC: %02X %02X %02X (want EF 40 14)",
                            id[0], id[1], id[2]);
             BspUart_Write(line);
         }
@@ -622,14 +614,14 @@ static void Cli_CommandFlash(const char *arg)
 
         if (W25Q80_IsPresent() == 0U)
         {
-            BspUart_Write("\r\nW25Q80 absent; flash test skipped");
+            BspUart_Write("\r\nW25Q80 absent; test skipped");
             return;
         }
         for (i = 0U; i < sizeof(pattern); i++)
         {
             pattern[i] = (uint8_t)(0xA5U ^ (i * 7U));
         }
-        BspUart_Write("\r\nflash test: erase sector 255 (destructive)...");
+        BspUart_Write("\r\nflash test: erasing sector 255...");
         if ((W25Q80_SectorErase(APP_W25Q80_SECTOR_COUNT - 1U) != HAL_OK) ||
             (W25Q80_Write(address, pattern, sizeof(pattern)) != HAL_OK) ||
             (W25Q80_Read(address, readback, sizeof(readback)) != HAL_OK) ||
@@ -638,7 +630,7 @@ static void Cli_CommandFlash(const char *arg)
             BspUart_Write("\r\nflash test FAILED");
             return;
         }
-        BspUart_Write("\r\nflash test PASS (erase/write/read/compare)");
+        BspUart_Write("\r\nflash test PASS");
         return;
     }
 
@@ -687,7 +679,7 @@ static void Cli_CommandLog(const char *arg)
     else if ((kind != NULL) && (strcmp(kind, "scan") != 0) &&
              (strcmp(kind, "count") != 0))
     {
-        BspUart_Write("\r\nusage: log scan|event [n] | log count");
+        BspUart_Write("\r\nusage: log scan|event [n]|count");
         return;
     }
 
@@ -766,7 +758,7 @@ static void Cli_CommandCfg(const char *arg)
                        config->ssid, config->host, (unsigned)config->port);
         BspUart_Write(line);
         (void)snprintf(line, sizeof(line),
-                       "\r\n     net_auto=%u scan=%lu s delta=%u whitelist=%u",
+                       "\r\n     auto=%u period=%lu s delta=%u wl=%u",
                        (unsigned)config->net_auto,
                        (unsigned long)config->scan_period_s,
                        (unsigned)config->anomaly_delta,
@@ -787,7 +779,7 @@ static void Cli_CommandCfg(const char *arg)
 
     if (strcmp(sub, "save") == 0)
     {
-        BspUart_Write("\r\nsaving config to internal flash...");
+        BspUart_Write("\r\nsaving cfg...");
         BspUart_Write((Config_Save() == HAL_OK) ?
                       "\r\ncfg save OK" : "\r\ncfg save FAILED");
         return;
@@ -795,14 +787,14 @@ static void Cli_CommandCfg(const char *arg)
     if (strcmp(sub, "load") == 0)
     {
         BspUart_Write((Config_Load() == HAL_OK) ?
-                      "\r\ncfg load OK (valid CRC)" :
-                      "\r\ncfg load: invalid/blank, defaults loaded");
+                      "\r\ncfg load OK" :
+                      "\r\ncfg bad/blank; defaults loaded");
         return;
     }
     if (strcmp(sub, "defaults") == 0)
     {
         Config_ResetDefaults();
-        BspUart_Write("\r\nRAM defaults restored; use 'cfg save' to persist");
+        BspUart_Write("\r\ndefaults restored; use 'cfg save'");
         return;
     }
 
@@ -819,7 +811,7 @@ static void Cli_CommandCfg(const char *arg)
             return;
         }
         (void)snprintf(config->ssid, sizeof(config->ssid), "%s", value);
-        BspUart_Write("\r\nssid set; use 'cfg save'");
+        BspUart_Write("\r\nssid set; cfg save?");
         return;
     }
     if (strcmp(sub, "pass") == 0)
@@ -835,7 +827,7 @@ static void Cli_CommandCfg(const char *arg)
             return;
         }
         (void)snprintf(config->pass, sizeof(config->pass), "%s", value);
-        BspUart_Write("\r\npassword set; use 'cfg save'");
+        BspUart_Write("\r\npass set; cfg save?");
         return;
     }
     if (strcmp(sub, "server") == 0)
@@ -845,12 +837,12 @@ static void Cli_CommandCfg(const char *arg)
 
         if ((host == NULL) || (port_text == NULL))
         {
-            BspUart_Write("\r\nusage: cfg server <ip-or-name> <port>");
+            BspUart_Write("\r\nusage: cfg server <host> <port>");
             return;
         }
         (void)snprintf(config->host, sizeof(config->host), "%s", host);
         config->port = (uint16_t)strtoul(port_text, NULL, 10);
-        BspUart_Write("\r\nserver set; use 'cfg save'");
+        BspUart_Write("\r\nserver set; cfg save?");
         return;
     }
     if (strcmp(sub, "netauto") == 0)
@@ -864,7 +856,7 @@ static void Cli_CommandCfg(const char *arg)
             return;
         }
         config->net_auto = (uint8_t)((strcmp(value, "on") == 0) ? 1U : 0U);
-        BspUart_Write("\r\nnet_auto set; use 'cfg save'");
+        BspUart_Write("\r\nnetauto set; cfg save?");
         return;
     }
     if (strcmp(sub, "scan") == 0)
@@ -875,11 +867,11 @@ static void Cli_CommandCfg(const char *arg)
 
         if (seconds < 60U)
         {
-            BspUart_Write("\r\nusage: cfg scan <seconds >= 60>");
+            BspUart_Write("\r\nusage: cfg scan <s>=60");
             return;
         }
         config->scan_period_s = seconds;
-        BspUart_Write("\r\nscan period set; use 'cfg save'");
+        BspUart_Write("\r\nscan period set; cfg save?");
         return;
     }
     if (strcmp(sub, "delta") == 0)
@@ -894,7 +886,7 @@ static void Cli_CommandCfg(const char *arg)
             return;
         }
         config->anomaly_delta = (uint8_t)delta;
-        BspUart_Write("\r\ndelta set; use 'cfg save'");
+        BspUart_Write("\r\ndelta set; cfg save?");
         return;
     }
     if ((strcmp(sub, "wl") == 0) || (strcmp(sub, "whitelist") == 0))
@@ -925,7 +917,7 @@ static void Cli_CommandCfg(const char *arg)
         }
         if (freq_text == NULL)
         {
-            BspUart_Write("\r\nusage: cfg wl add <MHz> [base] [tol] | del <MHz>");
+            BspUart_Write("\r\nusage: cfg wl add <MHz> [base] [tol]|del <MHz>");
             return;
         }
         if (strcmp(action, "del") == 0)
@@ -933,7 +925,7 @@ static void Cli_CommandCfg(const char *arg)
             uint16_t freq = Cli_ParseFreq10(freq_text);
 
             BspUart_Write((Config_RemoveWhitelist(freq) == HAL_OK) ?
-                          "\r\nwhitelist removed; use 'cfg save'" :
+                          "\r\nwl removed; cfg save?" :
                           "\r\nfrequency not found");
             return;
         }
@@ -949,7 +941,7 @@ static void Cli_CommandCfg(const char *arg)
 
             if (Config_AddWhitelist(freq, (uint8_t)base, (uint8_t)tol) == HAL_OK)
             {
-                BspUart_Write("\r\nwhitelist added; use 'cfg save'");
+                BspUart_Write("\r\nwl added; cfg save?");
             }
             else
             {
@@ -959,8 +951,7 @@ static void Cli_CommandCfg(const char *arg)
         }
     }
 
-    BspUart_Write("\r\nusage: cfg show|save|load|defaults|ssid|pass|server|"
-                  "netauto|scan|delta|wl");
+    BspUart_Write("\r\nusage: cfg show|save|load|defaults|ssid|pass|server|netauto|scan|delta|wl");
 }
 
 static void Cli_CommandNet(const char *arg)
@@ -984,50 +975,17 @@ static void Cli_CommandNet(const char *arg)
     }
     if (strcmp(sub, "connect") == 0)
     {
-        BspUart_Write("\r\nconnecting (AT + WiFi + TCP, up to 45 s)...");
-        BspUart_Write((Comm_Connect() == HAL_OK) ?
-                      "\r\nnet connect OK" : "\r\nnet connect FAILED");
+        Comm_RequestConnect();
+        BspUart_Write("\r\nconnect requested; check 'net status'");
         return;
     }
     if (strcmp(sub, "disconnect") == 0)
     {
-        Comm_Disconnect();
-        BspUart_Write("\r\nnet disconnected");
+        Comm_RequestDisconnect();
+        BspUart_Write("\r\ndisconnect requested");
         return;
     }
-    if (strcmp(sub, "auto") == 0)
-    {
-        char *value = Cli_NextToken(&cursor);
-
-        if ((value == NULL) ||
-            ((strcmp(value, "on") != 0) && (strcmp(value, "off") != 0)))
-        {
-            BspUart_Write("\r\nusage: net auto on|off");
-            return;
-        }
-        Config_Get()->net_auto = (uint8_t)((strcmp(value, "on") == 0) ? 1U : 0U);
-        BspUart_Write("\r\nnet auto set; use 'cfg save'");
-        return;
-    }
-    if (strcmp(sub, "send") == 0)
-    {
-        char *text = cursor;
-
-        while (*text == ' ')
-        {
-            text++;
-        }
-        if (*text == '\0')
-        {
-            BspUart_Write("\r\nusage: net send <text>");
-            return;
-        }
-        BspUart_Write((Comm_SendText(text) == HAL_OK) ?
-                      "\r\nsend OK" : "\r\nsend FAILED (not connected?)");
-        return;
-    }
-
-    BspUart_Write("\r\nusage: net status|connect|disconnect|auto on|off|send");
+    BspUart_Write("\r\nusage: net status|connect|disconnect");
 }
 
 static void Cli_Execute(char *line)
@@ -1087,7 +1045,15 @@ static void Cli_Execute(char *line)
     }
     else if (strcmp(cmd, "i2cscan") == 0)
     {
-        Cli_CommandI2cScan();
+        if (P7_I2cTake(0U) == 0U)
+        {
+            BspUart_Write("\r\nI2C busy (scan running); retry");
+        }
+        else
+        {
+            Cli_CommandI2cScan();
+            P7_I2cGive();
+        }
     }
     else if (strcmp(cmd, "flashid") == 0)
     {
@@ -1115,11 +1081,27 @@ static void Cli_Execute(char *line)
     }
     else if (strcmp(cmd, "fm") == 0)
     {
-        Cli_CommandFm(arg);
+        if (P7_I2cTake(0U) == 0U)
+        {
+            BspUart_Write("\r\nI2C busy (scan running); retry");
+        }
+        else
+        {
+            Cli_CommandFm(arg);
+            P7_I2cGive();
+        }
     }
     else if (strcmp(cmd, "rtc") == 0)
     {
-        Cli_CommandRtc(arg);
+        if (P7_I2cTake(0U) == 0U)
+        {
+            BspUart_Write("\r\nI2C busy (scan running); retry");
+        }
+        else
+        {
+            Cli_CommandRtc(arg);
+            P7_I2cGive();
+        }
     }
     else if (strcmp(cmd, "reset") == 0)
     {
@@ -1128,7 +1110,7 @@ static void Cli_Execute(char *line)
     }
     else
     {
-        BspUart_Write("\r\nunknown command; type 'help'");
+        BspUart_Write("\r\nunknown cmd; try help");
     }
 }
 
@@ -1146,21 +1128,23 @@ void Cli_Task(void *argument)
     (void)argument;
     BspUart_Write("\r\n\r\n");
     BspUart_Write(APP_NAME " " APP_VERSION "\r\n");
-    BspUart_Write("FreeRTOS P4-P6: USART2 115200 8N1, type 'help'\r\n");
+    BspUart_Write("FreeRTOS P7: USART2 115200 8N1, type 'help'\r\n");
     {
         char line[128];
 
         (void)snprintf(line, sizeof(line),
-                       "storage: W25Q80 %s, scan=%u event=%u\r\n",
+                       "storage: W25Q80 %s, scan=%u event=%u, reset=%s\r\n",
                        (W25Q80_IsPresent() != 0U) ? "present" : "absent",
                        (unsigned)LogStore_Count(LOG_TYPE_SCAN),
-                       (unsigned)LogStore_Count(LOG_TYPE_EVENT));
+                       (unsigned)LogStore_Count(LOG_TYPE_EVENT),
+                       P7_ResetCause());
         BspUart_Write(line);
     }
     BspUart_Write("\r\nfm> ");
 
     for (;;)
     {
+        P7_Heartbeat(APP_HB_CLI);
         c = BspUart_ReadChar();
         if (c < 0)
         {

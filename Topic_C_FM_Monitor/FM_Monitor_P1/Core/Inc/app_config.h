@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 #define APP_NAME            "FM_Monitor"
-#define APP_VERSION         "P4/P5/P6.0"
+#define APP_VERSION         "P7.0"
 #define APP_UART_BAUDRATE   115200U
 #define APP_I2C_TIMEOUT_MS  50U
 #define APP_SPI_TIMEOUT_MS  100U
@@ -25,15 +25,19 @@
 #define APP_TASK_CLI_STACK  640U   /* 2.5 KiB */
 #define APP_TASK_MON_STACK  256U   /* 1 KiB */
 #define APP_TASK_COMM_STACK 768U   /* 3 KiB */
+#define APP_TASK_SCAN_STACK 640U   /* 2.5 KiB */
+#define APP_TASK_STORE_STACK 512U  /* 2 KiB */
 
 #define APP_TASK_SYS_PRIO   2U
 #define APP_TASK_CLI_PRIO   3U
 #define APP_TASK_MON_PRIO   1U
 #define APP_TASK_COMM_PRIO  2U
+#define APP_TASK_SCAN_PRIO  2U
+#define APP_TASK_STORE_PRIO 1U
 
 /* Periods in milliseconds. */
 #define APP_LED_PERIOD_MS   1000U
-#define APP_MON_PERIOD_MS   5000U
+#define APP_MON_PERIOD_MS   1000U  /* 每秒心跳；5 s 刷新、60 s 打印统计 */
 #define APP_CLI_POLL_MS     10U
 #define APP_COMM_POLL_MS    100U
 

@@ -337,7 +337,7 @@
             <v6WtE>0</v6WtE>
             <v6Rtti>0</v6Rtti>
             <VariousControls>
-              <MiscControls>-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-builtin-snprintf</MiscControls>
+              <MiscControls>-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-builtin-snprintf -fno-inline</MiscControls>
               <Define>USE_HAL_DRIVER,STM32F103xB,__MICROLIB</Define>
               <Undefine></Undefine>
               <IncludePath>../Core/Inc;../Drivers/STM32F1xx_HAL_Driver/Inc;../Drivers/STM32F1xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F1xx/Include;../Drivers/CMSIS/Include;../Middlewares/Third_Party/FreeRTOS/Source/include;../Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM3</IncludePath>
@@ -374,7 +374,7 @@
             <ScatterFile></ScatterFile>
             <IncludeLibs></IncludeLibs>
             <IncludeLibsPath></IncludeLibsPath>
-            <Misc></Misc>
+            <Misc>--remove</Misc>
             <LinkerInputFile></LinkerInputFile>
             <DisabledWarnings></DisabledWarnings>
           </LDads>
@@ -498,6 +498,11 @@
               <FileName>comm.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/comm.c</FilePath>
+            </File>
+            <File>
+              <FileName>p7.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/p7.c</FilePath>
             </File>
           </Files>
         </Group>
