@@ -62,7 +62,8 @@ FM_Monitor_P1/
 ├── Middlewares/Third_Party/FreeRTOS/Source/
 │   └── tasks.c / list.c / include/ / portable/GCC/ARM_CM3/
 ├── tools/
-│   └── pc_monitor.py            PC 端最小 TCP/NDJSON 监测工具（Python 标准库）
+│   ├── pc_monitor.py            PC 端最小 TCP/NDJSON 监测工具（Python 标准库）
+│   └── pc_monitor_web.py        本地网页控制台（TCP 5000 + 浏览器 HTTP 8080）
 └── MDK-ARM/
     ├── FM_Monitor_P1.uvprojx
     ├── build_p4.log
@@ -171,7 +172,7 @@ stats up=60 s scan=30000 ms peaks=3 scans=1 storeq=0 commq=0 drops=0 minstk=257 
 5. **W25Q80 布局**：sector 8–159 扫描日志，160–223 事件日志，224–255 raw（其中 255 为 `flash test` 破坏性测试）；配置在内部 Flash `0x0801FC00`。
 6. **TEA5767**：`TEA5767_SetFrequency` 的 byte4=`0x10`（XTAL=1，32.768 kHz）；调台自动取消 mute；CLI 以 `READY && PLL==目标` 轮询，最多 1.2 s。
 7. **P5**：206 点（87.5–108.0，步进 0.1 MHz），每点 120 ms 稳定 + 3 次采样（5 ms 间隔），约 30 s；峰高于 `noise+delta` 入候选；白名单 `base±tol` 异常或新峰；最多 8 个峰；`score=ADC*10+stereo*2`；`ScanReport.timestamp` 是 uptime 秒数，**未使用 RTC 日期**。
-8. **P6/P7 通信**：ESP-01S AT 指令走 USART1；PC 发送需换行；支持 `{"cmd":"status|scan|reboot"}`。`net connect/disconnect` 只设请求标志，由 CommTask 执行；`CommTask` 每约 15 s 自动重连（`net_auto=1`）并处理队列；本地 `scan` 完成后通过深度 2 队列自动上行，无历史补传/ACK。PC 端工具：`tools/pc_monitor.py --port 5000`。
+8. **P6/P7 通信**：ESP-01S AT 指令走 USART1；PC 发送需换行；支持 `{"cmd":"status|scan|reboot"}`。`net connect/disconnect` 只设请求标志，由 CommTask 执行；`CommTask` 每约 15 s 自动重连（`net_auto=1`）并处理队列；本地 `scan` 完成后通过深度 2 队列自动上行，无历史补传/ACK。PC 端终端工具：`tools/pc_monitor.py --port 5000`；电脑本地网页工具：`python tools\pc_monitor_web.py --open`，浏览器打开 `http://127.0.0.1:8080`（ESP 仍连电脑 TCP 5000；这是电脑上的网页，不是 ESP 自带网页）。两者选一个运行，不要同时占用 5000。简明步骤见 [`P6_WiFi网页操作简明指南.md`](../02_开发计划/P6_WiFi网页操作简明指南.md)（本地工作区文档在 `01_项目/10_嵌入式设计_题目C_FM黑电台监测/02_开发计划/`）。
 9. **P7 看门狗/心跳**：6 个应用任务心跳；TaskSys 全部到齐后喂狗并清心跳；IWDG 约 4 s；通信/扫描长循环中显式喂狗；`reset=IWDG` 表示软硬件任务或心跳异常。
 
 ---
