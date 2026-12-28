@@ -138,7 +138,7 @@ static void Scan_Analyze(const uint8_t *adc, const uint8_t *stereo,
             {
                 report->peaks[found].freq_10khz = freq;
                 report->peaks[found].adc = best_value;
-                report->peaks[found].noise = report->noise;
+                report->peaks[found].reason = (wl >= 0) ? 1U : 0U;
                 report->peaks[found].stereo = stereo[best_index];
                 report->peaks[found].score =
                     (uint8_t)((best_value * 10U) +
@@ -148,6 +148,62 @@ static void Scan_Analyze(const uint8_t *adc, const uint8_t *stereo,
         }
 
         i = (uint16_t)(best_index + APP_SCAN_CLUSTER_GAP);
+    }
+
+    /* 已知合法频道的电平跌到门限以下时，上面的“峰”检测不会触发。
+     * 单独核对白名单：在标称频率 ±3 点内取最大值，低于 base-tol 即记异常。
+     * 若该频率已作为可疑峰记录（例如电平异常升高），则不再重复记录。 */
+    for (i = 0U; (i < config->whitelist_count) && (found < SCAN_MAX_PEAKS); i++)
+    {
+        int base = (int)config->whitelist[i].baseline;
+        int tol = (int)config->whitelist[i].tolerance;
+        uint16_t center = (uint16_t)(config->whitelist[i].freq_10khz -
+                                     APP_SCAN_START_10KHZ);
+        uint16_t lo = (center > 3U) ? (uint16_t)(center - 3U) : 0U;
+        uint16_t hi = (center + 3U < APP_SCAN_POINT_COUNT) ?
+                      (uint16_t)(center + 3U) :
+                      (uint16_t)(APP_SCAN_POINT_COUNT - 1U);
+        uint16_t best = lo;
+        uint16_t j;
+        uint8_t k;
+        uint8_t duplicate = 0U;
+
+        for (k = 0U; k < found; k++)
+        {
+            int d = (int)report->peaks[k].freq_10khz -
+                    (int)config->whitelist[i].freq_10khz;
+
+            if (d < 0)
+            {
+                d = -d;
+            }
+            if (d <= 6)
+            {
+                duplicate = 1U;
+                break;
+            }
+        }
+        if (duplicate != 0U)
+        {
+            continue;
+        }
+        for (j = (uint16_t)(lo + 1U); j <= hi; j++)
+        {
+            if (adc[j] > adc[best])
+            {
+                best = j;
+            }
+        }
+        if ((int)adc[best] < (base - tol))
+        {
+            report->peaks[found].freq_10khz = (uint16_t)(APP_SCAN_START_10KHZ + best);
+            report->peaks[found].adc = adc[best];
+            report->peaks[found].reason = 1U;
+            report->peaks[found].stereo = stereo[best];
+            report->peaks[found].score =
+                (uint8_t)((adc[best] * 10U) + ((stereo[best] != 0U) ? 2U : 0U));
+            found++;
+        }
     }
 
     report->peak_count = found;

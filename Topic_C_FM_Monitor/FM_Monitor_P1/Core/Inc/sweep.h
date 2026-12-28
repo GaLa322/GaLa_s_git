@@ -10,7 +10,7 @@ typedef struct
 {
     uint16_t freq_10khz;
     uint8_t  adc;
-    uint8_t  noise;
+    uint8_t  reason;      /* 0 = new/out-of-whitelist peak, 1 = known channel anomaly */
     uint8_t  score;
     uint8_t  stereo;
 } ScanPeak;

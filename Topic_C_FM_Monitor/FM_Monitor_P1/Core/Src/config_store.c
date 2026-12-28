@@ -76,13 +76,13 @@ void Config_ResetDefaults(void)
     Config_CopyString(s_config.pass, sizeof(s_config.pass), APP_WIFI_PASS_DEFAULT);
     Config_CopyString(s_config.host, sizeof(s_config.host), APP_SERVER_HOST_DEFAULT);
 
-    /* Bench defaults only; replace with measured Chongqing stations after P5. */
-    s_config.whitelist_count = 5U;
-    s_config.whitelist[0].freq_10khz = 887U;
-    s_config.whitelist[1].freq_10khz = 924U;
-    s_config.whitelist[2].freq_10khz = 980U;
-    s_config.whitelist[3].freq_10khz = 1015U;
-    s_config.whitelist[4].freq_10khz = 1058U;
+    /* 重庆主城常见合法调频（公开资料）：88.1/93.8/95.5/96.8 MHz。
+     * 这里的 base=8/tol=3 只是上电占位，必须现场用 cfg wl add 标定基线。 */
+    s_config.whitelist_count = 4U;
+    s_config.whitelist[0].freq_10khz = 881U;
+    s_config.whitelist[1].freq_10khz = 938U;
+    s_config.whitelist[2].freq_10khz = 955U;
+    s_config.whitelist[3].freq_10khz = 968U;
     for (i = 0U; i < s_config.whitelist_count; i++)
     {
         s_config.whitelist[i].baseline = 8U;

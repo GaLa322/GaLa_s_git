@@ -16,20 +16,20 @@ STM32F103C8T6 (72 MHz, FreeRTOS)
 
 ---
 
-## 1. 当前状态（2026-12-21）
+## 1. 当前状态（2026-12-28）
 
 | 项目 | 状态 |
 |---|---|
 | 工程 | `FM_Monitor_P1.ioc` + `MDK-ARM/FM_Monitor_P1.uvprojx`，ARMCLANG V6.24（AC6） |
-| 编译 | **0 Error / 0 Warning**（2026-12-21，`MDK-ARM/build_p4.log`） |
+| 编译 | **0 Error / 0 Warning**（2026-12-28，`MDK-ARM/build_gap.log`） |
 | 编译选项 | -Oz、MicroLIB、`-fno-inline`、`-ffunction-sections -fdata-sections`、`-fno-unwind-tables`、`-fno-asynchronous-unwind-tables`、`-fno-builtin-snprintf`；链接 `--remove` |
-| Program Size | Code=**30326** B，RO-data=2110 B，RW-data=24 B，ZI-data=16944 B |
-| 镜像余量 | ROM 约 32460 / 32768 B（仅余约 308 B）；RAM 约 16968 / 20480 B。新增长字符串/函数很容易链接超限 |
+| Program Size | Code=**30618** B，RO-data=2034 B，RW-data=24 B，ZI-data=16944 B |
+| 镜像余量 | ROM 约 32676 / 32768 B（仅余约 92 B）；RAM 约 16968 / 20480 B。新增长字符串/函数很容易链接超限 |
 | P1 平台 | 早期已实测：banner、CLI、LED、任务调度；P7.0 需重新烧录确认 |
 | P2 TEA5767 | 早期实物 `i2cscan`=0x60、调台/静音/单声道有响应；**本次修复 XTAL 位 0x00→0x10，并把调台改为轮询 READY/PLL 最多 1.2 s**；耳机有声待重烧复测 |
 | P3 DS3231 | 早期走时/测温正常、OSF 待 `rtc set` 清除；CR2032 掉电保持待复测 |
 | P4 W25Q80 | 代码已并入；`flash id`/`flash test`/日志未实物验收 |
-| P5 扫描/白名单/事件 | 代码已并入；全段约 30 s；默认白名单 `88.7/92.4/98.0/101.5/105.8` 是占位值，待现场标定 |
+| P5 扫描/白名单/事件 | 代码已并入；全段约 30 s；默认白名单已改为重庆主城 4 个公开频率 `88.1/93.8/95.5/96.8`；`base=8 tol=3` 仍待现场实测标定 |
 | P6 ESP-01S/TCP | 代码已并入；`net connect` 改为异步；PC 工具已提供；联网待实物验收 |
 | P7 多任务/看门狗 | 代码/构建完成；6 个应用任务+IDLE、IWDG、队列/统计；24 h 长稳未实测 |
 
@@ -171,7 +171,7 @@ stats up=60 s scan=30000 ms peaks=3 scans=1 storeq=0 commq=0 drops=0 minstk=257 
 4. **FreeRTOS**：静态任务 `sys/cli/mon/comm/scan/store` + IDLE；无动态分配、无 queue.c/heap_4；P7 队列用 static 数组 + 临界区。
 5. **W25Q80 布局**：sector 8–159 扫描日志，160–223 事件日志，224–255 raw（其中 255 为 `flash test` 破坏性测试）；配置在内部 Flash `0x0801FC00`。
 6. **TEA5767**：`TEA5767_SetFrequency` 的 byte4=`0x10`（XTAL=1，32.768 kHz）；调台自动取消 mute；CLI 以 `READY && PLL==目标` 轮询，最多 1.2 s。
-7. **P5**：206 点（87.5–108.0，步进 0.1 MHz），每点 120 ms 稳定 + 3 次采样（5 ms 间隔），约 30 s；峰高于 `noise+delta` 入候选；白名单 `base±tol` 异常或新峰；最多 8 个峰；`score=ADC*10+stereo*2`；`ScanReport.timestamp` 是 uptime 秒数，**未使用 RTC 日期**。
+7. **P5**：206 点（87.5–108.0，步进 0.1 MHz），每点 120 ms 稳定 + 3 次采样（5 ms 间隔），约 30 s；峰高于 `noise+delta` 入候选；每项带 `reason`：`new=0`（白名单外新峰）或 `known=1`（白名单内异常）；除高电平异常外，已知频道低到不再是局部峰时，在标称频率 ±0.3 MHz 内取最高 ADC，低于 `base-tol` 也会记为 `known`；最多 8 个可疑项；`score=ADC*10+stereo*2`；`ScanReport.timestamp` 仍是 uptime 秒数，**未使用 RTC 日期**。
 8. **P6/P7 通信**：ESP-01S AT 指令走 USART1；PC 发送需换行；支持 `{"cmd":"status|scan|reboot"}`。`net connect/disconnect` 只设请求标志，由 CommTask 执行；`CommTask` 每约 15 s 自动重连（`net_auto=1`）并处理队列；本地 `scan` 完成后通过深度 2 队列自动上行，无历史补传/ACK。PC 端终端工具：`tools/pc_monitor.py --port 5000`；电脑本地网页工具：`python tools\pc_monitor_web.py --open`，浏览器打开 `http://127.0.0.1:8080`（ESP 仍连电脑 TCP 5000；这是电脑上的网页，不是 ESP 自带网页）。两者选一个运行，不要同时占用 5000。简明步骤见 [`P6_WiFi网页操作简明指南.md`](../02_开发计划/P6_WiFi网页操作简明指南.md)（本地工作区文档在 `01_项目/10_嵌入式设计_题目C_FM黑电台监测/02_开发计划/`）。
 9. **P7 看门狗/心跳**：6 个应用任务心跳；TaskSys 全部到齐后喂狗并清心跳；IWDG 约 4 s；通信/扫描长循环中显式喂狗；`reset=IWDG` 表示软硬件任务或心跳异常。
 
@@ -181,8 +181,8 @@ stats up=60 s scan=30000 ms peaks=3 scans=1 storeq=0 commq=0 drops=0 minstk=257 
 
 - **所有 P4–P7 新硬件行为待实测**；P2/P3 的 XTAL 修复、耳机有声、连续切台仍需重新烧录 P7.0 后复测。
 - 扫描记录 `ts` 是 uptime 秒数，不是 RTC 时间；RTC 目前是独立 P3 验证项。
-- P5 默认白名单/基线是占位值，需现场用 `cfg wl add <MHz> <base> <tol>` 标定；已知台电平低于噪声门限时当前不保证报低电平异常。
-- `log event` 只打印元数据（`len=6`），不解析峰值；看最近峰值用 `scan last`。
+- P5 默认白名单已是重庆主城 4 个公开频率，但默认 `base=8 tol=3` 仍是占位值，需现场用 `cfg wl add <MHz> <base> <tol>` 标定；旧配置会继续使用旧白名单，需 `cfg defaults`（同时重置配网）或手工 `cfg wl del/add` 后 `cfg save`。详见 [`P7_需求核对与白名单标定.md`](../02_开发计划/P7_需求核对与白名单标定.md)。
+- `log event` 现在会解码 `ScanPeak`：输出 `#序号 频率 adc score known/new`；仍最多每类显示最近 20 条，`cfg save` 与 `cfg wl add` 后要等保存完成再复位。
 - 通信队列深度 2；断网期间多次扫描可能 `drops` 增加，不做历史逐条补传；数据在 RAM 队列，掉电丢失未发送报告。
 - P7 仅完成代码/构建；24 h 稳定性实测待按 P7 指南第 9 节执行。
-- ROM 仅余约 308 B；新增命令/长字符串前先评估镜像大小。
+- ROM 仅余约 92 B；新增命令/长字符串前先评估镜像大小。

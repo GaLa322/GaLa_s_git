@@ -162,12 +162,13 @@ static HAL_StatusTypeDef Comm_SendScan(const ScanReport *report)
     {
         int written = snprintf(json + used, sizeof(json) - (size_t)used,
                                "%s{\"freq_10khz\":%u,\"adc\":%u,"
-                               "\"score\":%u,\"stereo\":%u}",
+                               "\"score\":%u,\"stereo\":%u,\"reason\":%u}",
                                (i == 0U) ? "" : ",",
                                (unsigned)report->peaks[i].freq_10khz,
                                (unsigned)report->peaks[i].adc,
                                (unsigned)report->peaks[i].score,
-                               (unsigned)report->peaks[i].stereo);
+                               (unsigned)report->peaks[i].stereo,
+                               (unsigned)report->peaks[i].reason);
         if ((written < 0) ||
             ((size_t)(used + written) >= (sizeof(json) - 2U)))
         {

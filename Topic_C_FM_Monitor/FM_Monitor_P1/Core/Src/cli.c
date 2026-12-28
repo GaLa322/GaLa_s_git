@@ -80,7 +80,7 @@ static void Cli_CommandI2cScan(void)
     }
     if (found == 0U)
     {
-        BspUart_Write("\r\n  no device (3.3V/pullups/SDA/SCL)");
+        BspUart_Write("\r\n  no device");
     }
     else
     {
@@ -232,7 +232,7 @@ static void Cli_CommandFm(const char *arg)
 
     if ((arg == NULL) || (*arg == '\0'))
     {
-        BspUart_Write("\r\nusage: fm <87.5-108>|status|mute on/off|mono on/off");
+        BspUart_Write("\r\nusage: fm <MHz>|status|mute|mono on/off");
         return;
     }
 
@@ -309,7 +309,7 @@ static void Cli_CommandFm(const char *arg)
 
     if (Cli_ParseFrequency(arg, &frequency) == 0U)
     {
-        BspUart_Write("\r\nusage: fm <87.5..108.0>");
+        BspUart_Write("\r\nusage: fm <MHz>");
         return;
     }
     if ((frequency < 87.5f) || (frequency > 108.0f))
@@ -405,7 +405,7 @@ static void Cli_CommandRtc(const char *arg)
             return;
         }
         (void)snprintf(buffer, sizeof(buffer),
-                       "\r\nOSF=%u (1=stopped; set time or clearosf)",
+                       "\r\nOSF=%u (1=stopped)",
                        (unsigned)((status & 0x80U) != 0U));
         BspUart_Write(buffer);
         return;
@@ -496,7 +496,7 @@ static void Cli_CommandRtc(const char *arg)
         return;
     }
 
-    BspUart_Write("\r\nusage: rtc [set YYYY-MM-DD HH:MM:SS|osf|clearosf|temp]");
+    BspUart_Write("\r\nusage: rtc set|osf|clearosf|temp");
 }
 
 static char *Cli_NextToken(char **cursor)
@@ -580,7 +580,7 @@ static void Cli_CommandScan(const char *arg)
     }
 
     P7_RequestScan();
-    BspUart_Write("\r\nscan queued (~27 s), results print when done");
+    BspUart_Write("\r\nscan queued (~27 s)");
 }
 
 static void Cli_CommandFlash(const char *arg)
@@ -597,7 +597,7 @@ static void Cli_CommandFlash(const char *arg)
         {
             char line[80];
             (void)snprintf(line, sizeof(line),
-                           "\r\nW25Q80 JEDEC: %02X %02X %02X (want EF 40 14)",
+                           "\r\nJEDEC: %02X %02X %02X (want EF 40 14)",
                            id[0], id[1], id[2]);
             BspUart_Write(line);
         }
@@ -621,7 +621,7 @@ static void Cli_CommandFlash(const char *arg)
         {
             pattern[i] = (uint8_t)(0xA5U ^ (i * 7U));
         }
-        BspUart_Write("\r\nflash test: erasing sector 255...");
+        BspUart_Write("\r\nflash test: erase sector 255...");
         if ((W25Q80_SectorErase(APP_W25Q80_SECTOR_COUNT - 1U) != HAL_OK) ||
             (W25Q80_Write(address, pattern, sizeof(pattern)) != HAL_OK) ||
             (W25Q80_Read(address, readback, sizeof(readback)) != HAL_OK) ||
@@ -734,9 +734,25 @@ static void Cli_CommandLog(const char *arg)
         else
         {
             char line[96];
-            (void)snprintf(line, sizeof(line),
-                           "\r\n  #%lu type=event len=%u",
-                           (unsigned long)record.seq, (unsigned)record.len);
+            if (record.len >= sizeof(ScanPeak))
+            {
+                ScanPeak peak;
+
+                (void)memcpy(&peak, record.payload, sizeof(peak));
+                (void)snprintf(line, sizeof(line),
+                               "\r\n  #%lu %u.%u adc=%u score=%u %s",
+                               (unsigned long)record.seq,
+                               (unsigned)(peak.freq_10khz / 10U),
+                               (unsigned)(peak.freq_10khz % 10U),
+                               (unsigned)peak.adc, (unsigned)peak.score,
+                               (peak.reason != 0U) ? "known" : "new");
+            }
+            else
+            {
+                (void)snprintf(line, sizeof(line),
+                               "\r\n  #%lu event len=%u",
+                               (unsigned long)record.seq, (unsigned)record.len);
+            }
             BspUart_Write(line);
         }
     }
@@ -951,7 +967,7 @@ static void Cli_CommandCfg(const char *arg)
         }
     }
 
-    BspUart_Write("\r\nusage: cfg show|save|load|defaults|ssid|pass|server|netauto|scan|delta|wl");
+    BspUart_Write("\r\ncfg: show|save|load|defaults|ssid|pass|server|netauto|scan|delta|wl");
 }
 
 static void Cli_CommandNet(const char *arg)
@@ -1128,7 +1144,7 @@ void Cli_Task(void *argument)
     (void)argument;
     BspUart_Write("\r\n\r\n");
     BspUart_Write(APP_NAME " " APP_VERSION "\r\n");
-    BspUart_Write("FreeRTOS P7: USART2 115200 8N1, type 'help'\r\n");
+    BspUart_Write("P7: USART2 115200 8N1, type 'help'\r\n");
     {
         char line[128];
 

@@ -130,7 +130,7 @@ code { background:#eef3f8; padding:2px 6px; border-radius:4px; font-family:Conso
     <p class="meta" id="scanMeta">还没有收到扫描报告。连接成功后点击“开始扫描”；完整扫描约 30 秒，期间先回 ack，结束后自动推送结果。</p>
     <div style="overflow-x:auto">
       <table id="scanTable" style="display:none">
-        <thead><tr><th>频率 MHz</th><th>ADC（0–15，相对）</th><th>score</th><th>立体声</th></tr></thead>
+        <thead><tr><th>频率 MHz</th><th>ADC（0–15，相对）</th><th>score</th><th>立体声</th><th>类型</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -184,14 +184,14 @@ function renderStatus(s) {
 function renderScan(s) {
   if (!s) return;
   const peaks=s.peaks||[];
-  $('scanMeta').textContent='ts='+s.ts+' s · points='+s.points+' · noise='+s.noise+' · 找到 '+peaks.length+' 个峰。ADC 为相对电平 0–15，不能当 dBm；ts 是设备运行秒数，不是日期。';
+  $('scanMeta').textContent='ts='+s.ts+' s · points='+s.points+' · noise='+s.noise+' · 找到 '+peaks.length+' 个可疑项（新峰/已知异常）。ADC 为相对电平 0–15，不能当 dBm；ts 是设备运行秒数，不是日期。';
   const tb=$('scanTable').querySelector('tbody'); tb.innerHTML='';
   for (const p of peaks) {
     const tr=document.createElement('tr');
-    for (const v of [((p.freq_10khz||0)/10).toFixed(1), p.adc, p.score, p.stereo?'是':'否']) { const td=document.createElement('td'); td.textContent=v; tr.appendChild(td); }
+    for (const v of [((p.freq_10khz||0)/10).toFixed(1), p.adc, p.score, p.stereo?'是':'否', p.reason===1?'已知异常':'新峰']) { const td=document.createElement('td'); td.textContent=v; tr.appendChild(td); }
     tb.appendChild(tr);
   }
-  if (!peaks.length) { const tr=document.createElement('tr'); const td=document.createElement('td'); td.colSpan=4; td.textContent='本轮没有可疑峰（no suspicious peak）'; tr.appendChild(td); tb.appendChild(tr); }
+  if (!peaks.length) { const tr=document.createElement('tr'); const td=document.createElement('td'); td.colSpan=5; td.textContent='本轮没有可疑项（no suspicious peak）'; tr.appendChild(td); tb.appendChild(tr); }
   $('scanTable').style.display='table';
 }
 async function refresh() {
