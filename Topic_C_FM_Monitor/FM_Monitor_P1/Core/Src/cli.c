@@ -668,6 +668,7 @@ static void Cli_CommandLog(const char *arg)
     uint16_t write_index;
     uint16_t capacity;
     uint32_t n;
+    uint16_t tried;
 
     kind = Cli_NextToken(&cursor);
     count_text = Cli_NextToken(&cursor);
@@ -717,16 +718,18 @@ static void Cli_CommandLog(const char *arg)
         BspUart_Write(line);
     }
 
-    for (n = 0U; (n < requested) && (n < total); n++)
+    /* Walk backwards over the partition, skipping holes left by older firmware. */
+    for (n = 0U, tried = 0U; (tried < capacity) && (n < requested); tried++)
     {
         uint16_t index = (uint16_t)((write_index + capacity - 1U -
-                                     (uint16_t)n) % capacity);
+                                     tried) % capacity);
         LogRecord record;
 
         if (LogStore_ReadSlot(type, index, &record) != HAL_OK)
         {
             continue;
         }
+        n++;
         if (type == LOG_TYPE_SCAN)
         {
             Cli_PrintScanPayload(&record);

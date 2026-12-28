@@ -21,14 +21,14 @@ STM32F103C8T6 (72 MHz, FreeRTOS)
 | 项目 | 状态 |
 |---|---|
 | 工程 | `FM_Monitor_P1.ioc` + `MDK-ARM/FM_Monitor_P1.uvprojx`，ARMCLANG V6.24（AC6） |
-| 编译 | **0 Error / 0 Warning**（2026-12-28，`MDK-ARM/build_gap.log`） |
+| 编译 | **0 Error / 0 Warning**（2026-12-28 日志修复版，`MDK-ARM/build_logfix.log`） |
 | 编译选项 | -Oz、MicroLIB、`-fno-inline`、`-ffunction-sections -fdata-sections`、`-fno-unwind-tables`、`-fno-asynchronous-unwind-tables`、`-fno-builtin-snprintf`；链接 `--remove` |
-| Program Size | Code=**30618** B，RO-data=2034 B，RW-data=24 B，ZI-data=16944 B |
-| 镜像余量 | ROM 约 32676 / 32768 B（仅余约 92 B）；RAM 约 16968 / 20480 B。新增长字符串/函数很容易链接超限 |
+| Program Size | Code=**30490** B，RO-data=2034 B，RW-data=24 B，ZI-data=16936 B |
+| 镜像余量 | ROM 约 32524 / 32768 B（余约 244 B）；RAM 约 16960 / 20480 B。新增长字符串/函数很容易链接超限 |
 | P1 平台 | 早期已实测：banner、CLI、LED、任务调度；P7.0 需重新烧录确认 |
 | P2 TEA5767 | 早期实物 `i2cscan`=0x60、调台/静音/单声道有响应；**本次修复 XTAL 位 0x00→0x10，并把调台改为轮询 READY/PLL 最多 1.2 s**；耳机有声待重烧复测 |
 | P3 DS3231 | 早期走时/测温正常、OSF 待 `rtc set` 清除；CR2032 掉电保持待复测 |
-| P4 W25Q80 | 代码已并入；`flash id`/`flash test`/日志未实物验收 |
+| P4 W25Q80 | 用户已实测 `flash id`/`flash test`/配置保存与日志条数持久化；2026-12-28 修复重启后日志写指针错位导致的 `log event` 无回显（旧日志不必擦除） |
 | P5 扫描/白名单/事件 | 代码已并入；全段约 30 s；默认白名单已改为重庆主城 4 个公开频率 `88.1/93.8/95.5/96.8`；`base=8 tol=3` 仍待现场实测标定 |
 | P6 ESP-01S/TCP | 代码已并入；`net connect` 改为异步；PC 工具已提供；联网待实物验收 |
 | P7 多任务/看门狗 | 代码/构建完成；6 个应用任务+IDLE、IWDG、队列/统计；24 h 长稳未实测 |
@@ -179,10 +179,11 @@ stats up=60 s scan=30000 ms peaks=3 scans=1 storeq=0 commq=0 drops=0 minstk=257 
 
 ## 7. 已知限制 / 下一步
 
-- **所有 P4–P7 新硬件行为待实测**；P2/P3 的 XTAL 修复、耳机有声、连续切台仍需重新烧录 P7.0 后复测。
+- **P1–P6 已由用户分阶段实测，P7 的 24 h 长稳仍待实测**；P2/P3 的 XTAL 修复、耳机有声、连续切台仍需重新烧录 P7.0 后复测。
 - 扫描记录 `ts` 是 uptime 秒数，不是 RTC 时间；RTC 目前是独立 P3 验证项。
 - P5 默认白名单已是重庆主城 4 个公开频率，但默认 `base=8 tol=3` 仍是占位值，需现场用 `cfg wl add <MHz> <base> <tol>` 标定；旧配置会继续使用旧白名单，需 `cfg defaults`（同时重置配网）或手工 `cfg wl del/add` 后 `cfg save`。详见 [`P7_需求核对与白名单标定.md`](../02_开发计划/P7_需求核对与白名单标定.md)。
 - `log event` 现在会解码 `ScanPeak`：输出 `#序号 频率 adc score known/new`；仍最多每类显示最近 20 条，`cfg save` 与 `cfg wl add` 后要等保存完成再复位。
+- 日志写指针修复：写入位置只由单一绝对索引维护，重启后从最新有效记录的下一槽继续；回读从写指针向前扫描并跳过旧版本留下的空洞。升级后无需清空 W25Q80，原日志应可直接显示。
 - 通信队列深度 2；断网期间多次扫描可能 `drops` 增加，不做历史逐条补传；数据在 RAM 队列，掉电丢失未发送报告。
-- P7 仅完成代码/构建；24 h 稳定性实测待按 P7 指南第 9 节执行。
-- ROM 仅余约 92 B；新增命令/长字符串前先评估镜像大小。
+- P7 的队列/看门狗/重连已并入并经历用户联网扫描实测；24 h 稳定性实测待按 P7 指南第 9 节执行。
+- ROM 余约 244 B；新增命令/长字符串前先评估镜像大小。

@@ -18,8 +18,9 @@ static const LogPartition s_partitions[3] =
     {APP_LOG_EVENT_START_SECTOR, APP_LOG_EVENT_SECTOR_COUNT}
 };
 
-static uint16_t s_sector[3];
-static uint16_t s_slot[3];
+/* Absolute index of the next slot to write; one variable avoids the sector/slot
+ * pair drifting out of step (which broke reads after a reset in P7.0). */
+static uint16_t s_write_index[3];
 static uint16_t s_count[3];
 static uint32_t s_next_seq;
 
@@ -53,20 +54,6 @@ static HAL_StatusTypeDef Log_ReadRaw(LogType type, uint16_t index, uint8_t *raw)
     return W25Q80_Read(Log_Address(type, index), raw, LOG_SLOT_SIZE);
 }
 
-static uint8_t Log_IsBlank(const uint8_t *raw)
-{
-    uint16_t i;
-
-    for (i = 0U; i < LOG_SLOT_SIZE; i++)
-    {
-        if (raw[i] != 0xFFU)
-        {
-            return 0U;
-        }
-    }
-    return 1U;
-}
-
 HAL_StatusTypeDef LogStore_Init(void)
 {
     uint8_t type;
@@ -79,11 +66,10 @@ HAL_StatusTypeDef LogStore_Init(void)
     for (type = 1U; type <= 2U; type++)
     {
         uint16_t capacity = Log_Capacity((LogType)type);
-        uint16_t first_blank = 0xFFFFU;
-        uint8_t first_blank_seen = 0U;
+        uint16_t next_index = 0U;
+        uint32_t newest_seq = 0U;
 
-        s_sector[type] = 0U;
-        s_slot[type] = 0U;
+        s_write_index[type] = 0U;
         s_count[type] = 0U;
 
         for (i = 0U; i < capacity; i++)
@@ -91,16 +77,6 @@ HAL_StatusTypeDef LogStore_Init(void)
             if (Log_ReadRaw((LogType)type, i, raw) != HAL_OK)
             {
                 return HAL_ERROR;
-            }
-
-            if (Log_IsBlank(raw) != 0U)
-            {
-                if (first_blank_seen == 0U)
-                {
-                    first_blank = i;
-                    first_blank_seen = 1U;
-                }
-                continue;
             }
 
             if ((raw[0] == LOG_MAGIC0) && (raw[1] == LOG_MAGIC1))
@@ -123,21 +99,19 @@ HAL_StatusTypeDef LogStore_Init(void)
                     {
                         max_seq = seq;
                     }
+                    if (seq > newest_seq)
+                    {
+                        newest_seq = seq;
+                        next_index = (uint16_t)(i + 1U);
+                        if (next_index >= capacity)
+                        {
+                            next_index = 0U;
+                        }
+                    }
                 }
             }
         }
-
-        if (first_blank_seen != 0U)
-        {
-            s_slot[type] = first_blank;
-            s_sector[type] = (uint16_t)(first_blank /
-                                (W25Q80_SECTOR_SIZE / LOG_SLOT_SIZE));
-        }
-        else
-        {
-            s_slot[type] = 0U;
-            s_sector[type] = 0U;
-        }
+        s_write_index[type] = next_index;
     }
 
     if (found_any != 0U)
@@ -161,14 +135,14 @@ HAL_StatusTypeDef LogStore_Append(LogType type, const void *payload, uint8_t len
         return HAL_ERROR;
     }
 
-    index = (uint16_t)((s_sector[type] * (W25Q80_SECTOR_SIZE / LOG_SLOT_SIZE)) +
-                       s_slot[type]);
+    index = s_write_index[type];
     address = Log_Address(type, index);
 
-    if (s_slot[type] == 0U)
+    if ((index % (W25Q80_SECTOR_SIZE / LOG_SLOT_SIZE)) == 0U)
     {
         if (W25Q80_SectorErase((uint16_t)(s_partitions[type].start_sector +
-                                          s_sector[type])) != HAL_OK)
+                                          (index /
+                                           (W25Q80_SECTOR_SIZE / LOG_SLOT_SIZE)))) != HAL_OK)
         {
             return HAL_ERROR;
         }
@@ -190,17 +164,15 @@ HAL_StatusTypeDef LogStore_Append(LogType type, const void *payload, uint8_t len
         return HAL_ERROR;
     }
 
-    s_count[type]++;
-    s_next_seq++;
-    s_slot[type]++;
-    if (s_slot[type] >= (W25Q80_SECTOR_SIZE / LOG_SLOT_SIZE))
+    if (s_count[type] < Log_Capacity(type))
     {
-        s_slot[type] = 0U;
-        s_sector[type]++;
-        if (s_sector[type] >= s_partitions[type].sector_count)
-        {
-            s_sector[type] = 0U;
-        }
+        s_count[type]++;
+    }
+    s_next_seq++;
+    s_write_index[type] = (uint16_t)(index + 1U);
+    if (s_write_index[type] >= Log_Capacity(type))
+    {
+        s_write_index[type] = 0U;
     }
     return HAL_OK;
 }
@@ -220,8 +192,7 @@ uint16_t LogStore_WriteIndex(LogType type)
     {
         return 0U;
     }
-    return (uint16_t)((s_sector[type] * (W25Q80_SECTOR_SIZE / LOG_SLOT_SIZE)) +
-                      s_slot[type]);
+    return s_write_index[type];
 }
 
 HAL_StatusTypeDef LogStore_ReadSlot(LogType type, uint16_t index, LogRecord *out)
